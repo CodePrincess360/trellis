@@ -182,15 +182,12 @@ pub enum TrellisError {
     /// highest already assigned).
     ReasonUriTooLong = 20,
 
-    /// `submit_work` was called after the milestone's deadline had passed.
+    /// `rotate_resolver` was called with a `new_resolver` equal to the
+    /// agreement's current `dispute_resolver`.
     ///
-    /// Once the deadline is reached the milestone is expirable by the payer
-    /// via `expire_milestone`; allowing a late submission would move the
-    /// milestone to `WorkSubmitted` and permanently block that refund path.
-    /// The comparison matches `expire_milestone` exactly, so there is no
-    /// timestamp at which both or neither action is permitted.
+    /// Rotating to the same address is a no-op that would otherwise emit a
+    /// misleading `trls_rrot` event suggesting the resolver changed.
     ///
-    /// Appended as discriminant `21` per the stability rule above (`20` is the
-    /// highest already assigned).
-    DeadlinePassed = 21,
+    /// Appended as discriminant `21` per the stability rule above.
+    ResolverUnchanged = 21,
 }
