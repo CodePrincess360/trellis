@@ -473,7 +473,7 @@ Trellis is a monorepo with three layers:
 
 ### Contract Entrypoints
 
-The contract exposes 18 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
+The contract exposes 22 public entrypoints. CI (`scripts/check-readme-entrypoints.sh`) fails if a `pub fn` in `contracts/trellis_core/src/lib.rs` is missing from this table.
 
 | Function | Caller | Effect |
 |---|---|---|
