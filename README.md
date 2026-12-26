@@ -1004,5 +1004,5 @@ MIT — see [LICENSE](./LICENSE) for the full text.
 <!-- handsoff-issue-768 -->
 - #768: Indexer `/events` paging with `beforeLedger` drops events in the boundary ledger
 
-<!-- handsoff-issue-895 -->
-- #895: `get_total_amount` adds up amounts from different tokens
+<!-- handsoff-issue-920 -->
+- #920: Create form labels and errors are not linked to their inputs
