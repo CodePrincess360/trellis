@@ -34,9 +34,18 @@ pub enum DataKey {
     /// the deadline they care about instead of deserialising a whole-agreement
     /// `Map<u32, u64>` whose cost grew with milestone count.
     Deadline(BytesN<32>, u32),
-    /// Persistent storage key for one agreement ID in which the given address
-    /// is the *payer*, addressed by the payer and the agreement's index within
-    /// that payer's list (#894).
+    /// Persistent storage key for the ledger timestamp at which a milestone's
+    /// dispute was raised, addressed by the agreement ID and the milestone's
+    /// index within it.
+    ///
+    /// Recorded when a milestone enters `Disputed` (#898) so the contract has a
+    /// durable record of when the resolver stopped being able to settle it. It
+    /// lives beside the milestone rather than on [`crate::types::Milestone`] so
+    /// the `get_agreement` / `get_milestone` return types stay unchanged for
+    /// existing callers, mirroring [`DataKey::Deadline`].
+    DisputeRaisedAt(BytesN<32>, u32),
+    /// Persistent storage key for the index of agreement IDs in which the
+    /// given address is the *payer*.
     ///
     /// Storing one entry per index keeps `init` O(1): appending an agreement
     /// writes a single new entry instead of rewriting a whole `Vec` whose cost
@@ -132,6 +141,7 @@ fn bump_agreement_ttls(env: &Env, id: &BytesN<32>, milestone_count: u32) {
     for milestone_id in 0..milestone_count {
         bump_ttl(env, &DataKey::Milestone(id.clone(), milestone_id));
         bump_ttl(env, &DataKey::Deadline(id.clone(), milestone_id));
+        bump_ttl(env, &DataKey::DisputeRaisedAt(id.clone(), milestone_id));
     }
 }
 
@@ -269,4 +279,3 @@ pub fn write_agreement(
         dispute_resolver: agreement.dispute_resolver.clone(),
         total_amount: agreement.total_amount,
         milestone_count: agreement.milestones.len()
-/* … truncated 3827 chars — edit only what you need near the top … */
