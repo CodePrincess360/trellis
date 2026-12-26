@@ -52,7 +52,8 @@ pub enum TrellisError {
     /// No agreement exists in ledger storage for the supplied ID.
     AgreementNotFound = 3,
 
-    /// A milestone is invalid — e.g. zero amount or out-of-range index.
+    /// A milestone is invalid — e.g. zero amount, out-of-range index, or a
+    /// milestone passed to `init` that already carries a `proof_uri`.
     InvalidMilestone = 4,
 
     /// The requested operation is illegal given the current `EscrowStatus`.
@@ -145,6 +146,10 @@ pub enum TrellisError {
     /// payer by the payee. Rejecting it up front keeps an agreement's storage
     /// footprint bounded by something the contract controls.
     ///
+    /// Only `submit_work` returns this variant. A milestone passed to `init`
+    /// that already carries a `proof_uri` is rejected with
+    /// [`TrellisError::InvalidMilestone`] regardless of the URI's length.
+    ///
     /// Appended as discriminant `17` per the stability rule above (`16` is the
     /// highest already assigned).
     ProofUriTooLong = 17,
@@ -157,80 +162,4 @@ pub enum TrellisError {
     /// token contract or drain funds belonging to other milestones sharing the
     /// same pooled balance.
     ///
-    /// Appended as discriminant `18` per the stability rule above.
-    InvalidReleaseAmount = 18,
-
-    /// A token transfer into the contract credited less than the requested
-    /// amount (e.g. a fee-on-transfer token).
-    ///
-    /// Crediting the full amount anyway would leave the pooled balance short
-    /// and let later payouts drain other agreements' funds.
-    ///
-    /// Restored at discriminant `19` (see issue #865): this code was
-    /// previously assigned to `TransferAmountMismatch`, which is removed
-    /// below because no codepath ever returned it.
-    TransferShortfall = 19,
-
-    /// A milestone's deadline has passed, so the requested operation is no
-    /// longer legal.
-    ///
-    /// Restored at discriminant `20` (see issue #865).
-    DeadlinePassed = 20,
-
-    /// The caller is not the contract admin.
-    ///
-    /// Restored at discriminant `21` (see issue #865).
-    NotAdmin = 21,
-
-    /// The milestone token supplied does not match the agreement's token.
-    ///
-    /// Restored at discriminant `22` (see issue #865).
-    InvalidMilestoneToken = 22,
-
-    /// `raise_dispute` was called with a `reason_uri` longer than
-    /// [`crate::MAX_PROOF_URI_LEN`] (512 bytes).
-    ///
-    /// The URI is published in the dispute event and kept for the agreement's
-    /// lifetime, so an unbounded length would be a permanent storage/rent cost
-    /// imposed on the payer by the payee. Rejecting it up front keeps an
-    /// agreement's storage footprint bounded by something the contract
-    /// controls, mirroring the `proof_uri` cap enforced by `submit_work`.
-    ///
-    /// Moved to discriminant `23` (see issue #865) so that codes 1..=22 match
-    /// the numbering restored from commit e2916687.
-    ReasonUriTooLong = 23,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::TrellisError;
-
-    /// Locks the numeric discriminant of every variant: these values are part
-    /// of the public on-chain ABI and must never be renumbered (issue #865).
-    #[test]
-    fn error_codes_are_stable() {
-        assert_eq!(TrellisError::AlreadyInitialized as u32, 1);
-        assert_eq!(TrellisError::Unauthorized as u32, 2);
-        assert_eq!(TrellisError::AgreementNotFound as u32, 3);
-        assert_eq!(TrellisError::InvalidMilestone as u32, 4);
-        assert_eq!(TrellisError::InvalidStateTransition as u32, 5);
-        // 6 is intentionally vacant (formerly `NoFundsToRefund`).
-        assert_eq!(TrellisError::EmptyMilestoneSet as u32, 7);
-        assert_eq!(TrellisError::ResolverCannotBeParty as u32, 8);
-        assert_eq!(TrellisError::TotalAmountOverflow as u32, 9);
-        assert_eq!(TrellisError::InvalidToken as u32, 10);
-        assert_eq!(TrellisError::InvalidInitialMilestoneStatus as u32, 11);
-        assert_eq!(TrellisError::InvalidSplitAmounts as u32, 12);
-        assert_eq!(TrellisError::MilestoneCountExceeded as u32, 13);
-        assert_eq!(TrellisError::PayerEqualsPayee as u32, 14);
-        assert_eq!(TrellisError::DeadlineInPast as u32, 15);
-        assert_eq!(TrellisError::DeadlineNotReached as u32, 16);
-        assert_eq!(TrellisError::ProofUriTooLong as u32, 17);
-        assert_eq!(TrellisError::InvalidReleaseAmount as u32, 18);
-        assert_eq!(TrellisError::TransferShortfall as u32, 19);
-        assert_eq!(TrellisError::DeadlinePassed as u32, 20);
-        assert_eq!(TrellisError::NotAdmin as u32, 21);
-        assert_eq!(TrellisError::InvalidMilestoneToken as u32, 22);
-        assert_eq!(TrellisError::ReasonUriTooLong as u32, 23);
-    }
-}
+    /// Appended as discr
