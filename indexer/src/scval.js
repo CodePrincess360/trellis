@@ -6,27 +6,20 @@
 // decode an scvSymbol and an scvBytes. Payloads (`value.xdr`) are stored
 // verbatim and decoded by the frontend, which already ships the SDK.
 //
-// The `trls_crte` event additionally carries a struct payload with the payer
-// and payee addresses, which the indexer decodes here so it can index
-// agreements by party.
+// In addition, a few common payload fields (amount, milestone_id) are
+// decoded into nullable columns during ingest so the indexer can filter and
+// aggregate on them. Those helpers below decode an ScVal map/struct and
+// return null when the field is absent or the payload cannot be decoded.
 
+const SCV_U32 = 4
+const SCV_I32 = 5
+const SCV_U64 = 6
+const SCV_I64 = 7
+const SCV_U128 = 10
+const SCV_I128 = 11
 const SCV_BYTES = 13
-const SCV_ADDRESS = 18
-const SCV_MAP = 10
-
-// ScAddress union discriminants (Stellar XDR).
-const SC_ADDRESS_ACCOUNT = 0
-const SC_ADDRESS_CONTRACT = 1
-
-// Public key types (Stellar XDR).
-const PUBLIC_KEY_TYPE_ED25519 = 0
-
-const ED25519_PUBLIC_KEY_LENGTH = 32
-
-// StrKey version bytes for ed25519 public keys ("G...").
-const STRKEY_ED25519_PUBLIC_KEY_VERSION = 6 << 3
-
-const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+const SCV_SYMBOL = 15
+const SCV_MAP = 17
 
 function readVarOpaque(buf, discriminant) {
   if (buf.length < 8 || buf.readInt32BE(0) !== discriminant) return null
@@ -55,158 +48,132 @@ export function decodeBytesHex(base64) {
   }
 }
 
-/** Accepts either a base64 string or a raw Buffer/Uint8Array of XDR bytes. */
-function toXdrBuffer(input) {
-  if (Buffer.isBuffer(input)) return input
-  if (input instanceof Uint8Array) return Buffer.from(input)
-  if (typeof input === 'string') return Buffer.from(input, 'base64')
-  return null
-}
-
-/** Encodes raw bytes as a StrKey ed25519 public key ("G..."). */
-function encodeEd25519PublicKey(raw) {
-  const payload = Buffer.concat([
-    Buffer.from([STRKEY_ED25519_PUBLIC_KEY_VERSION]),
-    raw,
-  ])
-  let bits = 0
-  let value = 0
-  let out = ''
-  for (const byte of payload) {
-    value = (value << 8) | byte
-    bits += 8
-    while (bits >= 5) {
-      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31]
-      bits -= 5
-    }
-  }
-  if (bits > 0) out += BASE32_ALPHABET[(value << (5 - bits)) & 31]
-  // StrKey payloads are always a multiple of 5 bits; pad to a full block.
-  while (out.length % 8 !== 0) out += '='
-  return out
-}
+// ---------------------------------------------------------------------------
+// ScVal decoding for payload fields
+// ---------------------------------------------------------------------------
 
 /**
- * Decodes an scvAddress ScVal (base64 string or raw XDR bytes) into a Stellar
- * account address ("G..."). Returns null for malformed input or non-account
- * addresses (e.g. contract addresses).
+ * Reads a single ScVal from `buf` starting at `offset`.
+ * Returns `{ value, next }` where `value` is a JS value for the supported
+ * scalar types (or `undefined` for unsupported ones), or null on failure.
  */
-export function decodeAddress(input) {
-  try {
-    const buf = toXdrBuffer(input)
-    if (!buf || buf.length < 4) return null
-    if (buf.readInt32BE(0) !== SCV_ADDRESS) return null
-    if (buf.length < 8) return null
-    const addressType = buf.readInt32BE(4)
-    if (addressType !== SC_ADDRESS_ACCOUNT) return null
-    if (buf.length < 12) return null
-    const keyType = buf.readInt32BE(8)
-    if (keyType !== PUBLIC_KEY_TYPE_ED25519) return null
-    if (buf.length < 12 + ED25519_PUBLIC_KEY_LENGTH) return null
-    const raw = buf.subarray(12, 12 + ED25519_PUBLIC_KEY_LENGTH)
-    return encodeEd25519PublicKey(raw)
-  } catch {
-    return null
-  }
-}
-
-/** Reads a 4-byte XDR length-prefixed string at `offset`. */
-function readString(buf, offset) {
-  if (buf.length < offset + 4) return null
-  const len = buf.readUInt32BE(offset)
-  const start = offset + 4
-  if (buf.length < start + len) return null
-  const value = buf.subarray(start, start + len).toString('utf8')
-  const padded = (len + 3) & ~3
-  return { value, next: start + padded }
-}
-
-/** Reads an scvAddress at `offset`, returning the address and next offset. */
-function readAddress(buf, offset) {
-  if (buf.length < offset + 4) return null
-  if (buf.readInt32BE(offset) !== SCV_ADDRESS) return null
-  const addressType = buf.length >= offset + 8 ? buf.readInt32BE(offset + 4) : -1
-  if (addressType !== SC_ADDRESS_ACCOUNT) return null
-  if (buf.length < offset + 12) return null
-  if (buf.readInt32BE(offset + 8) !== PUBLIC_KEY_TYPE_ED25519) return null
-  const start = offset + 12
-  if (buf.length < start + ED25519_PUBLIC_KEY_LENGTH) return null
-  const raw = buf.subarray(start, start + ED25519_PUBLIC_KEY_LENGTH)
-  return { value: encodeEd25519PublicKey(raw), next: start + ED25519_PUBLIC_KEY_LENGTH }
-}
-
-/** Skips over an arbitrary ScVal at `offset`, returning the next offset. */
-function skipScVal(buf, offset) {
-  if (buf.length < offset + 4) return null
-  const type = buf.readInt32BE(offset)
+function readScVal(buf, offset) {
+  if (offset + 4 > buf.length) return null
+  const discriminant = buf.readInt32BE(offset)
   let pos = offset + 4
-  switch (type) {
-    case 0: // scvBool
-      return buf.length >= pos + 4 ? pos + 4 : null
-    case 1: // scvVoid
-      return pos
-    case 2: // scvError
-    case 3: // scvU32
-    case 4: // scvI32
-      return buf.length >= pos + 4 ? pos + 4 : null
-    case 5: // scvU64
-    case 6: // scvI64
-    case 7: // scvTimepoint
-    case 8: // scvDuration
-      return buf.length >= pos + 8 ? pos + 8 : null
-    case 9: // scvU128
-    case 10: // scvI128
-      return buf.length >= pos + 16 ? pos + 16 : null
-    case 11: // scvU256
-    case 12: // scvI256
-      return buf.length >= pos + 32 ? pos + 32 : null
-    case 13: // scvBytes
-    case 14: // scvString
-    case 15: // scvSymbol
-    case 16: // scvVec
-    case 17: // scvMap
-    case 18: // scvAddress
-    case 19: // scvContractInstance
-    case 20: // scvLedgerKeyContractInstance
-    case 21: // scvLedgerKeyNonce
+
+  switch (discriminant) {
+    case SCV_U32: {
+      if (pos + 4 > buf.length) return null
+      return { value: buf.readUInt32BE(pos), next: pos + 4 }
+    }
+    case SCV_I32: {
+      if (pos + 4 > buf.length) return null
+      return { value: buf.readInt32BE(pos), next: pos + 4 }
+    }
+    case SCV_U64: {
+      if (pos + 8 > buf.length) return null
+      return { value: buf.readBigUInt64BE(pos), next: pos + 8 }
+    }
+    case SCV_I64: {
+      if (pos + 8 > buf.length) return null
+      return { value: buf.readBigInt64BE(pos), next: pos + 8 }
+    }
+    case SCV_U128: {
+      if (pos + 16 > buf.length) return null
+      const hi = buf.readBigUInt64BE(pos)
+      const lo = buf.readBigUInt64BE(pos + 8)
+      return { value: (hi << 64n) | lo, next: pos + 16 }
+    }
+    case SCV_I128: {
+      if (pos + 16 > buf.length) return null
+      const hi = buf.readBigInt64BE(pos)
+      const lo = buf.readBigUInt64BE(pos + 8)
+      return { value: (hi << 64n) | lo, next: pos + 16 }
+    }
+    case SCV_SYMBOL:
+    case SCV_BYTES: {
+      if (pos + 4 > buf.length) return null
+      const len = buf.readUInt32BE(pos)
+      pos += 4
+      if (pos + len > buf.length) return null
+      const bytes = buf.subarray(pos, pos + len)
+      const value = discriminant === SCV_SYMBOL ? bytes.toString('utf8') : bytes
+      return { value, next: pos + len }
+    }
+    case SCV_MAP: {
+      if (pos + 4 > buf.length) return null
+      const count = buf.readUInt32BE(pos)
+      pos += 4
+      const entries = []
+      for (let i = 0; i < count; i++) {
+        const key = readScVal(buf, pos)
+        if (!key) return null
+        pos = key.next
+        const val = readScVal(buf, pos)
+        if (!val) return null
+        pos = val.next
+        entries.push([key.value, val.value])
+      }
+      return { value: entries, next: pos }
+    }
     default:
+      // Unsupported ScVal type: we cannot know its encoded length, so bail.
       return null
   }
 }
 
 /**
- * Decodes the `trls_crte` event payload (an scvMap of field name -> ScVal) and
- * returns `{ payer, payee }`. Accepts a base64 string or raw XDR bytes.
- * Returns null for malformed input or if either address is missing.
+ * Decodes a base64 ScVal map/struct into a plain object keyed by the
+ * stringified map keys. Returns null if the payload is not a map or cannot
+ * be decoded.
  */
-export function decodeCreatedPayload(input) {
+export function decodeMap(base64) {
   try {
-    const buf = toXdrBuffer(input)
-    if (!buf || buf.length < 8) return null
-    if (buf.readInt32BE(0) !== SCV_MAP) return null
-    const count = buf.readUInt32BE(4)
-    let pos = 8
-    let payer = null
-    let payee = null
-    for (let i = 0; i < count; i++) {
-      const key = readString(buf, pos)
-      if (!key) return null
-      pos = key.next
-      if (key.value === 'payer' || key.value === 'payee') {
-        const addr = readAddress(buf, pos)
-        if (!addr) return null
-        if (key.value === 'payer') payer = addr.value
-        else payee = addr.value
-        pos = addr.next
-      } else {
-        const next = skipScVal(buf, pos)
-        if (next === null) return null
-        pos = next
-      }
+    const buf = Buffer.from(base64, 'base64')
+    if (buf.length < 4 || buf.readInt32BE(0) !== SCV_MAP) return null
+    const parsed = readScVal(buf, 0)
+    if (!parsed || !Array.isArray(parsed.value)) return null
+    const out = {}
+    for (const [key, value] of parsed.value) {
+      if (typeof key === 'string') out[key] = value
     }
-    if (!payer || !payee) return null
-    return { payer, payee }
+    return out
   } catch {
     return null
   }
 }
+
+function toBigInt(value) {
+  if (typeof value === 'bigint') return value
+  if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value)
+  return null
+}
+
+/**
+ * Decodes the `amount` field from a base64 ScVal map/struct payload.
+ * Supports u64/i64/u128/i128. Returns a BigInt, or null when the field is
+ * absent or the payload cannot be decoded.
+ */
+export function decodeAmount(base64) {
+  const map = decodeMap(base64)
+  if (!map) return null
+  return toBigInt(map.amount)
+}
+
+/**
+ * Decodes the `milestone_id` field from a base64 ScVal map/struct payload.
+ * Supports u32/u64 (and i32/i64). Returns a Number, or null when the field is
+ * absent or the payload cannot be decoded.
+ */
+export function decodeMilestoneId(base64) {
+  const map = decodeMap(base64)
+  if (!map) return null
+  const value = toBigInt(map.milestone_id)
+  if (value === null) return null
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return null
+  return Number(value)
+}
+</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>
