@@ -53,7 +53,7 @@ use soroban_sdk::{symbol_short, Address, BytesN, Env, String};
 //  12. "trls_ddln" → (milestone_id: u32, deadline: u64)
 //  13. "trls_expd" → (milestone_id: u32, refunded_amount: i128, caller: Address)
 //  14. "trls_rrot" → (old_resolver: Address, new_resolver: Address)
-//  15. "trls_dclr" → (milestone_id: u32)
+//  15. "trls_upgr" → (admin: Address, new_wasm_hash: BytesN<32>)
 //
 // `amount` semantics: on "trls_rlsd", "trls_dspt" and "trls_rslv" it is the
 // amount still held in escrow for the milestone at the time of the call —
